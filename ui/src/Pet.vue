@@ -59,6 +59,7 @@ async function snapToEdge() {
 }
 
 onMounted(async () => {
+  document.documentElement.classList.add("is-pet");
   try {
     const win = await windowApi();
     stopMove = await win.onMoved(() => {
@@ -80,16 +81,10 @@ onUnmounted(() => {
 
 <template>
   <div class="pet" :class="`pet--${side}`" @contextmenu.prevent="menuOpen = true" @click.self="menuOpen = false">
-    <div class="grip" data-tauri-drag-region>
-      <i class="hand" />
-      <i class="hand" />
-    </div>
-    <button class="body" type="button" title="打开智慧树答题" @click="openApp">
-      <span class="face">
-        <i class="leaf" />
-        <span class="eyes"><i /><i /></span>
-        <i class="mouth" />
-      </span>
+    <div class="pet-drag" data-tauri-drag-region />
+    <button class="pet-hit" type="button" title="打开智慧树答题" @click="openApp">
+      <img class="pet-avatar" src="/icon.png" alt="智慧树答题" width="64" height="64" />
+      <span class="pet-badge" aria-hidden="true" />
     </button>
     <div v-if="menuOpen" class="menu">
       <button type="button" @click="openApp">打开</button>

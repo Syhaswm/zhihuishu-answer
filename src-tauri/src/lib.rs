@@ -322,8 +322,8 @@ fn park_pet(window: &WebviewWindow) -> Result<(), String> {
         .ok_or("找不到当前显示器")?;
     let scale = monitor.scale_factor();
     let work = monitor.work_area();
-    let width = (96.0 * scale).round() as u32;
-    let height = (120.0 * scale).round() as u32;
+    let width = (84.0 * scale).round() as u32;
+    let height = (96.0 * scale).round() as u32;
     let x = work.position.x + work.size.width as i32 - width as i32;
     let y = work.position.y + (72.0 * scale).round() as i32;
     window
@@ -380,10 +380,10 @@ fn create_pet(app: &tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("智慧树答题")
-    .inner_size(96.0, 120.0)
+    .inner_size(84.0, 96.0)
     .resizable(false)
     .decorations(false)
-    .transparent(false)
+    .transparent(true)
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
