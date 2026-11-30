@@ -18,12 +18,6 @@ body,
   position: relative;
 }
 
-.pet-drag {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-}
-
 .pet-hit {
   position: relative;
   z-index: 1;
@@ -33,7 +27,7 @@ body,
   padding: 0;
   margin: 0;
   background: transparent;
-  cursor: pointer;
+  cursor: grab;
   border-radius: 50%;
   transition: transform 0.15s ease;
 }
@@ -43,6 +37,7 @@ body,
 }
 
 .pet-hit:active {
+  cursor: grabbing;
   transform: scale(0.96);
 }
 
@@ -98,6 +93,17 @@ body,
   right: 6px;
   top: 50%;
   transform: translateY(-50%);
+}
+
+.pet--bottom .menu {
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.pet--free .menu {
+  top: 6px;
+  left: 6px;
 }
 
 .menu button {

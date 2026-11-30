@@ -573,6 +573,44 @@ body {
   gap: 10px;
 }
 
+html.is-docked .semi-modal {
+  width: calc(100vw - 20px) !important;
+  max-width: calc(100vw - 20px);
+  margin: 28px auto;
+}
+
+html.is-docked .semi-modal-content {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+html.is-docked .semi-modal-header,
+html.is-docked .semi-modal-body-wrapper {
+  margin-top: 16px;
+  margin-bottom: 12px;
+}
+
+html.is-docked .semi-modal-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+html.is-docked .confirm-lead,
+html.is-docked .confirm-tip,
+html.is-docked .help {
+  overflow-wrap: anywhere;
+}
+
+html.is-docked .confirm-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+html.is-docked .confirm-actions .semi-button {
+  width: 100%;
+  margin-left: 0;
+}
+
 .help h2 {
   margin: 18px 0 8px;
   font-size: 15px;

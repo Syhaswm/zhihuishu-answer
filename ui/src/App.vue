@@ -265,6 +265,12 @@ function goNextPart() {
   selectedPartIndex.value += 1;
 }
 
+const dialogWidth = computed(() => (isDocked.value ? "calc(100vw - 20px)" : 520));
+
+watch(isDocked, (docked) => {
+  document.documentElement.classList.toggle("is-docked", docked);
+}, { immediate: true });
+
 watch(dockQuestions, () => {
   ensureDockSelection();
 });
@@ -894,6 +900,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  document.documentElement.classList.remove("is-docked");
   stopEdgeSnap();
   unregisterAnswerHotkeys().catch(() => {});
 });
@@ -1743,7 +1750,7 @@ watch([url, provider, modelName, baseUrl, thinking], () => {
     <Modal
       :visible="fullFetchConfirmOpen"
       title="确认再次获取答案"
-      :width="520"
+      :width="dialogWidth"
       :footer="null"
       @cancel="resolveFullFetchConfirm(false)"
     >
@@ -1765,7 +1772,7 @@ watch([url, provider, modelName, baseUrl, thinking], () => {
     <Modal
       :visible="tokenConfirmOpen"
       title="确认本次用量"
-      :width="480"
+      :width="dialogWidth"
       :footer="null"
       @cancel="resolveTokenConfirm(false)"
     >
@@ -1780,7 +1787,7 @@ watch([url, provider, modelName, baseUrl, thinking], () => {
       </div>
     </Modal>
 
-    <Modal :visible="helpOpen" title="帮助" :width="640" :footer="null" @cancel="helpOpen = false">
+    <Modal :visible="helpOpen" title="帮助" :width="isDocked ? dialogWidth : 640" :footer="null" @cancel="helpOpen = false">
       <div class="help">
         <h2>能做什么、不能做什么</h2>
         <p>
@@ -1817,7 +1824,7 @@ watch([url, provider, modelName, baseUrl, thinking], () => {
         <h2>窗口置顶</h2>
         <p>标题栏右侧图钉图标可开关「总在最前」，常规窗口与贴边模式共用；贴边设置里仍保留文字开关。下次打开会记住上次选择。</p>
         <h2>边缘宠物</h2>
-        <p>屏幕边缘有一只小宠物，点一下会打开主窗口。主窗口点关闭会收起来，宠物还在。在宠物的手上可以拖动，松手后会吸到最近的左、右或上边缘。右键宠物可选「退出」，整个软件才会结束。</p>
+        <p>屏幕边缘有一只小宠物，点一下会打开主窗口。主窗口点关闭会收起来，宠物还在。按住图标可以上下左右拖动。拖到屏幕中间会停在原地；靠近屏幕四边松手后会缩进边缘，只留一截在外面，鼠标移上去再完整露出。右键宠物可选「退出」，整个软件才会结束。</p>
         <h2>贴边做题</h2>
         <p>在「贴边做题」里选贴在屏幕左侧或右侧。也可以把窗口拖到屏幕左或右边缘后松开，自动变成同样的贴边栏；再拖离边缘会恢复常规窗口。下拉选项仍然保留。窗口会收成窄栏并占满工作区高度，可选「窗口置顶」以免被挡住。贴边时顶部有「作业地址」面板可粘贴链接并获取答案，可点「收起地址」隐藏；「设置」展开模型等选项。下次打开会记住上次模式。切屏是否被平台记录与贴边无关，见 README 说明。</p>
         <h2>检查更新</h2>

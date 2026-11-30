@@ -324,7 +324,8 @@ fn park_pet(window: &WebviewWindow) -> Result<(), String> {
     let work = monitor.work_area();
     let width = (84.0 * scale).round() as u32;
     let height = (96.0 * scale).round() as u32;
-    let x = work.position.x + work.size.width as i32 - width as i32;
+    let peek = (36.0 * scale).round() as i32;
+    let x = work.position.x + work.size.width as i32 - peek;
     let y = work.position.y + (72.0 * scale).round() as i32;
     window
         .set_size(PhysicalSize::new(width, height))
