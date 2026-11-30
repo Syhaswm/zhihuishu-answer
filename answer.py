@@ -241,11 +241,11 @@ def _polymas_headers(token, route):
     return headers
 
 
-def _polymas_options(quest):
+def _polymas_options(quest, images):
     options = []
     blanks = []
     for option in quest.get("optionList") or []:
-        text = strip_html(option.get("content"))
+        text = _consume_html(option.get("content"), images)
         letter = str(option.get("orderNo") or "").strip()
         if not text:
             if letter:
@@ -265,8 +265,13 @@ def _polymas_options(quest):
 
 def _walk_polymas(quests, group_title, out):
     for quest in quests or []:
-        stem = strip_html(quest.get("content") or quest.get("questionName"))
-        options, blanks = _polymas_options(quest)
+        images = []
+        parent = str(quest.get("parentContent") or "")
+        body = str(quest.get("content") or quest.get("questionName") or "")
+        html = parent + body if parent and parent not in body else body
+        stem = _consume_html(html, images)
+        options, blanks = _polymas_options(quest, images)
+        stem = _append_file_images(stem, quest.get("qtFileList"), images)
         if stem or options or blanks:
             out.append(
                 {
@@ -274,6 +279,7 @@ def _walk_polymas(quests, group_title, out):
                     "stem": stem,
                     "options": options,
                     "blankLabels": blanks,
+                    "images": images,
                     "score": quest.get("score") if quest.get("score") is not None else "",
                 }
             )
@@ -355,22 +361,79 @@ class _TextExtractor(HTMLParser):
     def __init__(self):
         super().__init__()
         self.parts = []
-        self.has_img = False
+        self.images = []
 
     def handle_starttag(self, tag, attrs):
-        if tag.lower() == "img":
-            self.has_img = True
+        if tag.lower() != "img":
+            return
+        mapping = {str(key).lower(): value for key, value in attrs}
+        src = str(mapping.get("src") or mapping.get("data-src") or "").strip()
+        if not src:
+            return
+        self.images.append(src)
+        self.parts.append(f"[图{len(self.images)}]")
 
     def handle_data(self, data):
         self.parts.append(data)
 
 
-def strip_html(raw):
+def parse_rich_html(raw):
     parser = _TextExtractor()
     parser.feed(str(raw or ""))
+    parser.close()
     text = re.sub(r"\s+", " ", "".join(parser.parts).replace("\xa0", " ")).strip()
-    if parser.has_img:
-        text += "（题目含图片，仅按文字作答）"
+    return text, [_absolute_image_url(src) for src in parser.images]
+
+
+def _absolute_image_url(src):
+    src = str(src or "").strip()
+    if src.startswith(("http://", "https://", "data:")):
+        return src
+    if src.startswith("//"):
+        return "https:" + src
+    return urljoin("https://image.zhihuishu.com/", src)
+
+
+def _consume_html(raw, images):
+    text, found = parse_rich_html(raw)
+    base = len(images)
+
+    def shift(match):
+        return f"[图{base + int(match.group(1))}]"
+
+    if found:
+        text = re.sub(r"\[图(\d+)\]", shift, text)
+        images.extend(found)
+    return text
+
+
+def _file_image_urls(files):
+    found = []
+    for item in files or []:
+        if isinstance(item, str):
+            found.append(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+        for value in item.values():
+            if isinstance(value, str) and re.search(r"https?://", value) and re.search(
+                r"\.(png|jpe?g|gif|webp|bmp)(\?|$)", value, re.I
+            ):
+                found.append(value)
+                break
+    return found
+
+
+def _append_file_images(stem, files, images):
+    for url in _file_image_urls(files):
+        images.append(_absolute_image_url(url))
+        mark = f"[图{len(images)}]"
+        stem = f"{stem} {mark}".strip()
+    return stem
+
+
+def strip_html(raw):
+    text, _images = parse_rich_html(raw)
     return text
 
 
@@ -399,15 +462,17 @@ def format_choice(text, index, prefix_letter=True):
 def normalize_question(question, prefix_letter=True):
     raw_name = str(question.get("name") or "")
     qtype = question.get("questionType") or {}
+    images = []
     options = []
     for index, opt in enumerate(question.get("questionOptions") or []):
-        content = format_choice(strip_html(opt.get("content")), index, prefix_letter=prefix_letter)
+        content = format_choice(_consume_html(opt.get("content"), images), index, prefix_letter=prefix_letter)
         if content:
             options.append(content)
     return {
         "type": qtype.get("name") or "未知题型",
-        "stem": strip_html(raw_name),
+        "stem": _consume_html(raw_name, images),
         "options": options,
+        "images": images,
         "score": question.get("questionScore") or "",
     }
 
@@ -641,20 +706,22 @@ def build_prompt(questions):
             lines.append(f"（共 {len(labels)} 个空，answer 按 {'、'.join(labels)} 的顺序各放一个字符串）")
         else:
             lines.append("（无选项，请直接作答）")
+        if question.get("images"):
+            lines.append("本题的 [图N] 是图片，在消息后面按「第N题的[图N]」附上，请看图作答。")
         blocks.append("\n".join(lines))
-    return "\n".join(
-        [
-            "根据下面的题目作答。只输出一个 JSON 对象，不要 Markdown。",
-            '格式：{"answers":[{"n":1,"answer":["选项原文"],"reason":"不超过40字"}]}',
-            "规则：",
-            "1. 选择题的 answer 必须逐字复制选项原文。单选只放 1 个，多选放全部正确项。",
-            "2. 判断题 answer 使用选项原文；没有选项时用「对」或「错」。",
-            "3. 填空题有几个空，answer 里就放几个字符串，按空的顺序一一对应，不要合并成一句。简答只放一个字符串。",
-            "4. n 使用题目给出的题号。",
-            "",
-            "\n\n".join(blocks),
-        ]
-    )
+    rules = [
+        "根据下面的题目作答。只输出一个 JSON 对象，不要 Markdown。",
+        '格式：{"answers":[{"n":1,"answer":["选项原文"],"reason":"不超过40字"}]}',
+        "规则：",
+        "1. 选择题的 answer 必须逐字复制选项原文。单选只放 1 个，多选放全部正确项。",
+        "2. 判断题 answer 使用选项原文；没有选项时用「对」或「错」。",
+        "3. 填空题有几个空，answer 里就放几个字符串，按空的顺序一一对应，不要合并成一句。简答只放一个字符串。",
+        "4. n 使用题目给出的题号。",
+    ]
+    if any(question.get("images") for question in questions):
+        rules.append("5. 题干或选项中的 [图N] 必须结合后附图片理解，不要当成缺失内容。")
+    rules.extend(["", "\n\n".join(blocks)])
+    return "\n".join(rules)
 
 
 def parse_model_json(text):
@@ -943,11 +1010,80 @@ def format_session_usage(usage):
     return f"本次共 {requests} 次 API 请求，接口未返回 token 用量"
 
 
+_IMAGE_CACHE = {}
+_IMAGE_LOCK = threading.Lock()
+_IMAGE_LIMIT = 4 * 1024 * 1024
+
+
+def _chunk_images(questions):
+    found = []
+    for question in questions or []:
+        for index, url in enumerate(question.get("images") or [], start=1):
+            if url:
+                found.append((question.get("n"), index, url))
+    return found
+
+
+def image_data_url(url):
+    url = str(url or "").strip()
+    if url.startswith("data:image"):
+        return url
+    with _IMAGE_LOCK:
+        cached = _IMAGE_CACHE.get(url)
+    if cached:
+        return cached
+    response = session().get(
+        url,
+        headers={
+            "User-Agent": HEADERS["User-Agent"],
+            "Referer": "https://hike-teaching-center.polymas.com/",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+        timeout=20,
+    )
+    response.raise_for_status()
+    payload = response.content
+    if not payload or len(payload) > _IMAGE_LIMIT:
+        raise RuntimeError("图片为空或超过 4MB")
+    ctype = (response.headers.get("Content-Type") or "image/png").split(";", 1)[0].strip().lower()
+    if not ctype.startswith("image/"):
+        ctype = "image/png"
+    data = f"data:{ctype};base64,{b64encode(payload).decode('ascii')}"
+    with _IMAGE_LOCK:
+        _IMAGE_CACHE[url] = data
+    return data
+
+
+def build_user_content(questions):
+    prompt = build_prompt(questions)
+    images = _chunk_images(questions)
+    if not images:
+        return prompt
+    parts = [{"type": "text", "text": prompt}]
+    for number, index, url in images:
+        try:
+            src = image_data_url(url)
+        except (requests.RequestException, RuntimeError):
+            src = url
+        parts.append({"type": "text", "text": f"第{number}题的[图{index}]："})
+        parts.append({"type": "image_url", "image_url": {"url": src}})
+    return parts
+
+
+def _vision_rejected(message):
+    text = str(message or "")
+    low = text.casefold()
+    hints = ("image_url", "image url", "vision", "multimodal", "unsupported image", "does not support image")
+    return any(hint in low for hint in hints) or any(word in text for word in ("不支持图片", "不支持图像", "无法识别图片"))
+
+
 def ask_chunk(api_key, questions, endpoint=None, model=None, provider_name="DeepSeek", provider_id="", thinking=False):
     endpoint = endpoint or API_BASE
     model = model or MODEL
     label = provider_name or "模型"
     use_json_format = True
+    has_images = bool(_chunk_images(questions))
+    system = "你只根据题目、选项和题目图片作答，并且只输出 JSON。" if has_images else "你只根据题目和选项作答，并且只输出 JSON。"
     resp = None
     for attempt in range(3):
         payload = {
@@ -955,8 +1091,8 @@ def ask_chunk(api_key, questions, endpoint=None, model=None, provider_name="Deep
             "temperature": 0.1,
             "max_tokens": 2500,
             "messages": [
-                {"role": "system", "content": "你只根据题目和选项作答，并且只输出 JSON。"},
-                {"role": "user", "content": build_prompt(questions)},
+                {"role": "system", "content": system},
+                {"role": "user", "content": build_user_content(questions)},
             ],
         }
         if use_json_format:
@@ -970,9 +1106,21 @@ def ask_chunk(api_key, questions, endpoint=None, model=None, provider_name="Deep
         except (requests.Timeout, requests.ConnectionError):
             resp = None
             continue
-        if resp is not None and resp.status_code == 400 and use_json_format:
-            use_json_format = False
-            continue
+        if resp is not None and resp.status_code == 400:
+            err = {}
+            try:
+                body = resp.json()
+                err = body.get("error") if isinstance(body.get("error"), dict) else {}
+            except ValueError:
+                body = {}
+            message = err.get("message") or resp.text[:300]
+            if has_images and _vision_rejected(message):
+                raise RuntimeError(
+                    f"{label} 不支持识图：{message}。这份作业有带图片的题目，请改用支持图片的模型，例如通义 qwen-vl-plus、智谱 glm-4v、GPT-4o 或 Gemini。"
+                )
+            if use_json_format:
+                use_json_format = False
+                continue
         if resp is not None and resp.status_code == 429 and attempt < 2:
             time.sleep(1.2)
             continue
@@ -1551,7 +1699,8 @@ def estimate_jobs_tokens(jobs, thinking=False):
     for chunk in jobs or []:
         questions = chunk[1] if isinstance(chunk, tuple) and len(chunk) == 2 else chunk
         prompt = build_prompt(list(questions or []))
-        total += max(1, len(prompt) // 2) + 120 + output_each
+        image_count = len(_chunk_images(questions))
+        total += max(1, len(prompt) // 2) + image_count * 800 + 120 + output_each
     return total
 
 
@@ -1685,6 +1834,7 @@ def result_payload(exam, folder=None, index=1, save=True):
                 "score": str(question["score"]),
                 "stem": question["stem"],
                 "options": question["options"],
+                "images": question.get("images") or [],
                 "answer": "、".join(part["text"] for part in answer_parts(question) if part["text"]),
                 "parts": answer_parts(question),
                 "reason": question.get("reason") or "",

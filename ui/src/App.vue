@@ -135,6 +135,29 @@ function showQuestionStem() {
   return !isDocked.value;
 }
 
+function richParts(text, images) {
+  const list = Array.isArray(images) ? images : [];
+  const raw = String(text || "");
+  const parts = [];
+  const pattern = /\[图(\d+)\]/g;
+  let last = 0;
+  for (const match of raw.matchAll(pattern)) {
+    if (match.index > last) {
+      parts.push({ type: "text", text: raw.slice(last, match.index) });
+    }
+    const url = list[Number(match[1]) - 1];
+    if (url) {
+      parts.push({ type: "image", url, label: match[0] });
+    } else {
+      parts.push({ type: "text", text: match[0] });
+    }
+    last = match.index + match[0].length;
+  }
+  if (last < raw.length) parts.push({ type: "text", text: raw.slice(last) });
+  if (!parts.length) parts.push({ type: "text", text: raw });
+  return parts;
+}
+
 function showQuestionOptions(question) {
   return !isDocked.value && question?.options?.length;
 }
@@ -1656,8 +1679,14 @@ watch([url, provider, modelName, baseUrl, thinking], () => {
               <span class="q-no">{{ question.n }}.</span>
               <Tag size="small" color="blue">{{ question.type }}</Tag>
               <Tag v-if="question.score" size="small">{{ question.score }}分</Tag>
+              <Tag v-if="question.images?.length" size="small" color="orange">含{{ question.images.length }}图</Tag>
             </div>
-            <div v-if="showQuestionStem()" class="stem">{{ question.stem }}</div>
+            <div v-if="showQuestionStem()" class="stem">
+              <template v-for="(part, index) in richParts(question.stem, question.images)" :key="index">
+                <img v-if="part.type === 'image'" class="q-inline-img" :src="part.url" :alt="part.label" />
+                <span v-else>{{ part.text }}</span>
+              </template>
+            </div>
             <div v-if="showQuestionOptions(question)" class="options">
               <div
                 v-for="option in question.options"
@@ -1666,7 +1695,10 @@ watch([url, provider, modelName, baseUrl, thinking], () => {
                 :class="{ 'is-hit': isHit(question, option) }"
               >
                 <span v-if="isHit(question, option)" class="option-mark">正确</span>
-                {{ option }}
+                <template v-for="(part, index) in richParts(option, question.images)" :key="index">
+                  <img v-if="part.type === 'image'" class="q-inline-img" :src="part.url" :alt="part.label" />
+                  <span v-else>{{ part.text }}</span>
+                </template>
               </div>
             </div>
             <div

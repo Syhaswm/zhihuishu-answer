@@ -808,6 +808,16 @@ body {
   line-height: 1.6;
 }
 
+.q-inline-img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  max-height: 320px;
+  margin: 2px 3px;
+  vertical-align: middle;
+  background: #fff;
+}
+
 .options {
   display: flex;
   flex-direction: column;
