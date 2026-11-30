@@ -29,16 +29,11 @@ body,
   background: transparent;
   cursor: grab;
   border-radius: 50%;
-  transition: transform 0.15s ease;
-}
-
-.pet-hit:hover {
-  transform: scale(1.06);
+  touch-action: none;
 }
 
 .pet-hit:active {
   cursor: grabbing;
-  transform: scale(0.96);
 }
 
 .pet-avatar {

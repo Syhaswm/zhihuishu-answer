@@ -5,18 +5,13 @@ import "./pet.css";
 
 const side = ref("right");
 const menuOpen = ref(false);
-const tucked = ref(false);
-let stopMove = () => {};
-let snapTimer = null;
-let placing = 0;
-let dragTimer = null;
-let dragged = false;
+const tucked = ref(true);
+const root = ref(null);
+let win = null;
+let PhysicalPosition = null;
 let placeResult = null;
-
-async function windowApi() {
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  return getCurrentWindow();
-}
+let pressing = false;
+let drag = null;
 
 async function invoke(cmd) {
   const { invoke: call } = await import("@tauri-apps/api/core");
@@ -41,15 +36,13 @@ async function quitApp() {
 }
 
 async function readFrame() {
-  const win = await windowApi();
   const pos = await win.outerPosition();
   const size = await win.outerSize();
   const monitor = await win.currentMonitor();
   const area = monitor?.workArea;
   if (!area) return null;
-    const scale = Number(monitor.scaleFactor) || 1;
+  const scale = Number(monitor.scaleFactor) || window.devicePixelRatio || 1;
   return {
-    win,
     pos: { x: pos.x, y: pos.y },
     size: { width: size.width, height: size.height },
     work: {
@@ -58,39 +51,22 @@ async function readFrame() {
       width: area.size.width,
       height: area.size.height,
     },
+    scale,
     peek: Math.round(36 * scale),
-    threshold: Math.round(110 * scale),
+    threshold: Math.round(36 * scale),
   };
 }
 
-async function moveTo(x, y) {
-  const frame = await readFrame();
-  if (!frame) return;
-  if (Math.abs(x - frame.pos.x) < 2 && Math.abs(y - frame.pos.y) < 2) return;
-  placing += 1;
-  try {
-    const { PhysicalPosition } = await import("@tauri-apps/api/dpi");
-    const startX = frame.pos.x;
-    const startY = frame.pos.y;
-    const steps = 7;
-    for (let i = 1; i <= steps; i += 1) {
-      const t = 1 - (1 - i / steps) ** 3;
-      await frame.win.setPosition(
-        new PhysicalPosition(Math.round(startX + (x - startX) * t), Math.round(startY + (y - startY) * t))
-      );
-    }
-  } finally {
-    setTimeout(() => {
-      placing = Math.max(0, placing - 1);
-    }, 80);
-  }
+async function setPos(x, y) {
+  if (!win || !PhysicalPosition) return;
+  await win.setPosition(new PhysicalPosition(Math.round(x), Math.round(y)));
 }
 
-async function placePet(preferShown) {
+async function settle(pos) {
   const frame = await readFrame();
   if (!frame) return;
   const next = petPlaceRect({
-    pos: frame.pos,
+    pos: pos || frame.pos,
     size: frame.size,
     work: frame.work,
     peek: frame.peek,
@@ -99,103 +75,113 @@ async function placePet(preferShown) {
   side.value = next.side;
   tucked.value = next.tucked;
   placeResult = next;
-  const show = preferShown && next.tucked;
-  await moveTo(show ? next.shownX : next.x, show ? next.shownY : next.y);
+  const hovering = root.value?.matches(":hover");
+  const show = next.tucked && hovering && !pressing;
+  await setPos(show ? next.shownX : next.x, show ? next.shownY : next.y);
 }
 
 async function onEnter() {
-  if (dragged || !placeResult?.tucked) return;
-  await moveTo(placeResult.shownX, placeResult.shownY);
+  if (pressing || !placeResult?.tucked) return;
+  await setPos(placeResult.shownX, placeResult.shownY);
 }
 
 async function onLeave() {
-  if (menuOpen.value || dragged || !placeResult?.tucked) return;
-  await moveTo(placeResult.x, placeResult.y);
+  if (pressing || menuOpen.value || !placeResult?.tucked) return;
+  await setPos(placeResult.x, placeResult.y);
 }
 
 async function onContextMenu() {
-  if (placeResult?.tucked) await moveTo(placeResult.shownX, placeResult.shownY);
+  if (placeResult?.tucked) await setPos(placeResult.shownX, placeResult.shownY);
   menuOpen.value = true;
 }
 
-function onHitClick() {
-  if (dragged) {
-    dragged = false;
+async function onPointerDown(event) {
+  if (event.button !== 0 || !win) return;
+  event.preventDefault();
+  pressing = true;
+  menuOpen.value = false;
+  event.currentTarget.setPointerCapture(event.pointerId);
+  const frame = await readFrame();
+  if (!frame) {
+    pressing = false;
     return;
   }
-  openApp();
+  drag = {
+    screenX: event.screenX,
+    screenY: event.screenY,
+    x: frame.pos.x,
+    y: frame.pos.y,
+    scale: frame.scale,
+    moved: false,
+  };
+  event.currentTarget.setPointerCapture(event.pointerId);
 }
 
-function onHitPointerDown(event) {
-  if (event.button !== 0) return;
-  const originX = event.screenX;
-  const originY = event.screenY;
-  const onMove = (ev) => {
-    if (Math.hypot(ev.screenX - originX, ev.screenY - originY) < 5) return;
-    window.removeEventListener("pointermove", onMove);
-    dragged = true;
-    menuOpen.value = false;
-    windowApi()
-      .then((win) => win.startDragging())
-      .catch(() => {});
-  };
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener(
-    "pointerup",
-    () => {
-      window.removeEventListener("pointermove", onMove);
-      clearTimeout(dragTimer);
-      dragTimer = setTimeout(() => {
-        dragged = false;
-      }, 400);
-    },
-    { once: true }
-  );
+async function onPointerMove(event) {
+  if (!drag) return;
+  const dx = (event.screenX - drag.screenX) * drag.scale;
+  const dy = (event.screenY - drag.screenY) * drag.scale;
+  if (!drag.moved && Math.hypot(dx, dy) < 4 * drag.scale) return;
+  drag.moved = true;
+  const x = drag.x + dx;
+  const y = drag.y + dy;
+  drag.currentX = x;
+  drag.currentY = y;
+  await setPos(x, y);
+}
+
+async function onPointerUp() {
+  const info = drag;
+  drag = null;
+  pressing = false;
+  if (!info) return;
+  if (!info.moved) {
+    await openApp();
+    return;
+  }
+  await settle({ x: info.currentX, y: info.currentY });
 }
 
 onMounted(async () => {
   document.documentElement.classList.add("is-pet");
   try {
-    const win = await windowApi();
-    await placePet(false);
-    stopMove = await win.onMoved(() => {
-      if (placing || !dragged) return;
-      clearTimeout(snapTimer);
-      snapTimer = setTimeout(() => {
-        placePet(false).catch(() => {});
-      }, 160);
-    });
+    const api = await import("@tauri-apps/api/window");
+    const dpi = await import("@tauri-apps/api/dpi");
+    win = api.getCurrentWindow();
+    PhysicalPosition = dpi.PhysicalPosition;
+    await settle();
   } catch {
     /* 浏览器里预览时没有窗口接口 */
   }
 });
 
 onUnmounted(() => {
-  clearTimeout(snapTimer);
-  clearTimeout(dragTimer);
-  stopMove();
+  drag = null;
 });
 </script>
 
 <template>
   <div
+    ref="root"
     class="pet"
     :class="[`pet--${side}`, { 'pet--tucked': tucked }]"
-    @mouseenter="onEnter"
-    @mouseleave="onLeave"
+    @pointerenter="onEnter"
+    @pointerleave="onLeave"
     @contextmenu.prevent="onContextMenu"
     @click.self="menuOpen = false"
   >
-    <button
+    <div
       class="pet-hit"
-      type="button"
-      title="打开智慧树答题，拖动可移动"
-      @pointerdown="onHitPointerDown"
-      @click="onHitClick"
+      role="button"
+      title="按住拖动，单击打开智慧树答题"
+      @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
+      @pointerup="onPointerUp"
+      @pointercancel="onPointerUp"
     >
-      <img class="pet-avatar" src="/icon.png" alt="智慧树答题" width="64" height="64" />
+      <img class="pet-avatar" src="/icon.png" alt="智慧树答题" width="64" height="64" draggable="false" />
       <span class="pet-badge" aria-hidden="true" />
-    </button>
+    </div>
     <div v-if="menuOpen" class="menu">
       <button type="button" @click="openApp">打开</button>
       <button type="button" @click="quitApp">退出</button>
